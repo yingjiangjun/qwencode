@@ -1,0 +1,17 @@
+{
+  "name": "clothing-wms-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "服装仓库管理系统后端 API（Express + Node 内置 SQLite）",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node --no-warnings src/index.js",
+    "dev": "node --no-warnings --watch src/index.js"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
