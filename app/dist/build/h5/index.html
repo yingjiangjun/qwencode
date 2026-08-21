@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#3b5bfd">
+  <title>服装仓库管理系统</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 登录页 -->
+  <section id="login-view" class="login-view hidden">
+    <div class="login-card">
+      <div class="login-logo">👕</div>
+      <h1>服装仓库管理系统</h1>
+      <p class="login-sub">WMS · 库存 · 出入库</p>
+      <form id="login-form">
+        <div class="field">
+          <label for="login-username">账号</label>
+          <input id="login-username" type="text" autocomplete="username" placeholder="请输入用户名" required>
+        </div>
+        <div class="field">
+          <label for="login-password">密码</label>
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="login-btn">登 录</button>
+      </form>
+      <p class="login-tip">默认账号：admin / 123456（管理员）<br>staff / 123456（仓管员）</p>
+    </div>
+  </section>
+
+  <!-- 主应用 -->
+  <div id="app-view" class="app-view hidden">
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="header-title">👕 服装仓库管理</div>
+        <div class="header-user">
+          <span id="user-info"></span>
+          <button class="btn-link" id="logout-btn">退出</button>
+        </div>
+      </div>
+    </header>
+
+    <main id="view" class="view"></main>
+
+    <nav class="tabbar">
+      <div class="tabbar-inner">
+        <button class="tab-item active" data-tab="dashboard"><span class="tab-icon">📊</span><span>看板</span></button>
+        <button class="tab-item" data-tab="products"><span class="tab-icon">🏷️</span><span>商品</span></button>
+        <button class="tab-item" data-tab="stock"><span class="tab-icon">📦</span><span>出入库</span></button>
+        <button class="tab-item" data-tab="records"><span class="tab-icon">📋</span><span>流水</span></button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- 弹窗 -->
+  <div id="modal-mask" class="modal-mask hidden">
+    <div class="modal" id="modal-box"></div>
+  </div>
+
+  <!-- 轻提示 -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
