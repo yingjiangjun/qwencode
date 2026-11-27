@@ -29,6 +29,7 @@ function normalizeProduct(body) {
   p.color = String(body.color ?? '').trim();
   p.size = String(body.size ?? '').trim();
   p.style_no = String(body.style_no ?? '').trim();
+  p.image_url = String(body.image_url ?? '').trim();
   p.price = Number(body.price) || 0;
   p.min_stock = Math.max(0, Math.floor(Number(body.min_stock) || 0));
   return p;
@@ -76,10 +77,10 @@ router.post('/', (req, res) => {
   const now = Date.now();
   const result = db
     .prepare(`
-      INSERT INTO products (barcode, name, category, color, size, style_no, price, min_stock, stock_qty, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO products (barcode, name, category, color, size, style_no, image_url, price, min_stock, stock_qty, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
-    .run(p.barcode, p.name, p.category, p.color, p.size, p.style_no, p.price, p.min_stock, initStock, now, now);
+    .run(p.barcode, p.name, p.category, p.color, p.size, p.style_no, p.image_url, p.price, p.min_stock, initStock, now, now);
 
   if (initStock > 0) {
     db.prepare(`
@@ -106,9 +107,9 @@ router.put('/:id', (req, res) => {
   if (dup) return res.status(409).json({ error: `条码 ${p.barcode} 已被其他商品使用` });
 
   db.prepare(`
-    UPDATE products SET barcode = ?, name = ?, category = ?, color = ?, size = ?, style_no = ?, price = ?, min_stock = ?, updated_at = ?
+    UPDATE products SET barcode = ?, name = ?, category = ?, color = ?, size = ?, style_no = ?, image_url = ?, price = ?, min_stock = ?, updated_at = ?
     WHERE id = ?
-  `).run(p.barcode, p.name, p.category, p.color, p.size, p.style_no, p.price, p.min_stock, Date.now(), id);
+  `).run(p.barcode, p.name, p.category, p.color, p.size, p.style_no, p.image_url, p.price, p.min_stock, Date.now(), id);
 
   res.json({ product: db.prepare('SELECT * FROM products WHERE id = ?').get(id) });
 });

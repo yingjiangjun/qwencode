@@ -1,0 +1,6 @@
+# 放到 ECS 的 /etc/caddy/Caddyfile
+# Caddy 会自动为域名申请 Let's Encrypt 证书
+qingdunmier.online {
+    encode gzip
+    reverse_proxy 127.0.0.1:3000
+}

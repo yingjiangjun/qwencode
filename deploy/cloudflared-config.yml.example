@@ -1,0 +1,8 @@
+# cloudflared tunnel --config cloudflared-config.yml run qwencode
+tunnel: <TUNNEL_ID>
+credentials-file: C:\Users\meas\.cloudflared\<TUNNEL_ID>.json
+
+ingress:
+  - hostname: qingdunmier.online
+    service: http://127.0.0.1:3000
+  - service: http_status:404

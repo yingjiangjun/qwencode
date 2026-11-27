@@ -1,0 +1,72 @@
+{
+  "pages": [
+    {
+      "path": "pages/login/login",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "登录"
+      }
+    },
+    {
+      "path": "pages/dashboard/dashboard",
+      "style": {
+        "navigationBarTitleText": "库存看板",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/products/products",
+      "style": {
+        "navigationBarTitleText": "商品管理"
+      }
+    },
+    {
+      "path": "pages/stock/stock",
+      "style": {
+        "navigationBarTitleText": "拍照出入库"
+      }
+    },
+    {
+      "path": "pages/records/records",
+      "style": {
+        "navigationBarTitleText": "流水查询"
+      }
+    },
+    {
+      "path": "pages/product-edit/product-edit",
+      "style": {
+        "navigationBarTitleText": "商品编辑"
+      }
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "服装仓库管理",
+    "navigationBarBackgroundColor": "#3b5bfd",
+    "backgroundColor": "#f4f6fa"
+  },
+  "tabBar": {
+    "color": "#8a8f99",
+    "selectedColor": "#3b5bfd",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/dashboard/dashboard",
+        "text": "看板"
+      },
+      {
+        "pagePath": "pages/products/products",
+        "text": "商品"
+      },
+      {
+        "pagePath": "pages/stock/stock",
+        "text": "拍照出入库"
+      },
+      {
+        "pagePath": "pages/records/records",
+        "text": "流水"
+      }
+    ]
+  }
+}
