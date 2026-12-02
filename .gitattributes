@@ -1,0 +1,9 @@
+# 统一文本换行，仓库内保存为 LF；Windows 检出时自动转 CRLF
+* text=auto
+
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.webp binary
+*.ico binary
+*.db binary

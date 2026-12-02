@@ -58,6 +58,17 @@ async function req(path, { method = 'GET', token, body } = {}) {
   r = await req('/products?keyword=T恤', { token });
   check('商品搜索', r.status === 200 && r.data.list.length >= 2);
 
+  r = await req('/products?category=' + encodeURIComponent('夏装'), { token });
+  check('按分类筛选商品', r.status === 200 && r.data.list.every((p) => p.category === '夏装'));
+
+  r = await req('/products/category-stats', { token });
+  check(
+    '五分类库存统计',
+    r.status === 200 &&
+      r.data.stats.length === 5 &&
+      r.data.stats.every((s) => typeof s.stockQty === 'number' && typeof s.skuCount === 'number')
+  );
+
   r = await req('/products/barcode/6901001001012', { token });
   check('条码精确查询', r.status === 200 && r.data.product.name === '纯棉基础T恤');
 
@@ -84,21 +95,21 @@ async function req(path, { method = 'GET', token, body } = {}) {
   r = await req('/products', {
     method: 'POST',
     token,
-    body: { name: '冒烟测试羽绒服', category: '外套', color: '黑', size: 'L', price: 399, min_stock: 2, init_stock: 5 }
+    body: { name: '冒烟测试羽绒服', category: '冬装', color: '黑', size: 'L', price: 399, min_stock: 2, init_stock: 5 }
   });
   check('新增商品(自动生成条码)', r.status === 201 && /^\d{13}$/.test(r.data.product.barcode));
   const newId = r.data.product.id;
   const newBarcode = r.data.product.barcode;
   check('初始库存计入流水', r.data.product.stock_qty === 5);
 
-  r = await req(`/products/${newId}`, { method: 'PUT', token, body: { name: '冒烟测试羽绒服v2', category: '外套', price: 459, min_stock: 2 } });
+  r = await req(`/products/${newId}`, { method: 'PUT', token, body: { name: '冒烟测试羽绒服v2', category: '冬装', price: 459, min_stock: 2 } });
   check('编辑商品', r.status === 200 && r.data.product.name === '冒烟测试羽绒服v2');
 
   r = await req(`/products/${newId}`, { method: 'DELETE', token });
   check('有流水商品禁止删除', r.status === 400);
 
   // 清空其库存后仍因有流水无法删除 -> 再造一个无流水商品验证可删除
-  r = await req('/products', { method: 'POST', token, body: { name: '临时商品', category: '其他' } });
+  r = await req('/products', { method: 'POST', token, body: { name: '临时商品', category: '快销' } });
   const tmpId = r.data.product.id;
   r = await req(`/products/${tmpId}`, { method: 'DELETE', token });
   check('无流水商品可删除', r.status === 200 && r.data.ok === true);

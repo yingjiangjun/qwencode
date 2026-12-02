@@ -9,7 +9,46 @@
         @confirm="search"
       />
       <button class="btn btn-primary filter-btn" @click="search">搜索</button>
-      <button class="btn btn-outline filter-btn" @click="goEdit()">＋</button>
+    </view>
+
+    <view class="card stats-card">
+      <view class="section-title">
+        <text>分类库存统计</text>
+        <text class="muted">共 {{ statsTotal.stockQty }} 件 / {{ statsTotal.skuCount }} 款</text>
+      </view>
+      <view class="cat-stats">
+        <view
+          v-for="s in stats"
+          :key="s.category"
+          :class="['cat-stat', activeCategory === s.category ? 'active' : '']"
+          @click="toggleCategory(s.category)"
+        >
+          <view class="cat-name">{{ s.category }}</view>
+          <view class="cat-value">{{ s.stockQty }}</view>
+          <view class="cat-sku">{{ s.skuCount }} 款</view>
+        </view>
+      </view>
+      <view v-if="activeCategory" class="cat-filter-tip" @click="clearCategory">
+        正在筛选「{{ activeCategory }}」 · 点击查看全部
+      </view>
+    </view>
+
+    <view class="action-row">
+      <button class="btn btn-outline action-btn" @click="toggleStockIn">
+        {{ showStockIn ? '收起拍照入库' : '📷 拍照入库' }}
+      </button>
+      <button class="btn btn-outline action-btn" @click="goEdit()">＋ 新增商品</button>
+    </view>
+
+    <view v-if="showStockIn" class="stockin-panel">
+      <view class="card">
+        <view class="section-title">
+          <text>📥 拍照入库</text>
+          <text class="link" @click="showStockIn = false">收起</text>
+        </view>
+        <view class="muted">拍照识别或搜索商品，确认数量后完成入库；未匹配到商品时可先新增。</view>
+      </view>
+      <StockFlow mode="in" @done="onStockInDone" />
     </view>
 
     <view v-if="!list.length && !loading" class="empty">没有匹配的商品</view>
@@ -32,7 +71,7 @@
           </view>
           <view class="muted">{{ p.barcode }}</view>
           <view class="product-meta">
-            <text>{{ p.category }}</text>
+            <text class="cat-tag">{{ p.category }}</text>
             <text>{{ p.color || '-' }} / {{ p.size || '-' }}</text>
             <text>款号 {{ p.style_no || '-' }}</text>
           </view>
@@ -55,9 +94,12 @@
 <script setup>
 import { ref } from 'vue'
 import { onShow, onReachBottom } from '@dcloudio/uni-app'
-import { products, deleteProduct, isLoggedIn, resolveImage } from '../../common/api'
+import { products, categoryStats, deleteProduct, isLoggedIn, resolveImage } from '../../common/api'
+import { PRODUCT_CATEGORIES } from '../../common/categories'
+import StockFlow from '../../components/stock-flow/stock-flow.vue'
 
 const keyword = ref('')
+const activeCategory = ref('')
 const list = ref([])
 const page = ref(1)
 const pageSize = 10
@@ -66,11 +108,16 @@ const loading = ref(false)
 const hasMore = ref(true)
 const loaded = ref(false)
 
+const stats = ref(PRODUCT_CATEGORIES.map((category) => ({ category, skuCount: 0, stockQty: 0 })))
+const statsTotal = ref({ skuCount: 0, stockQty: 0 })
+const showStockIn = ref(false)
+
 onShow(() => {
   if (!isLoggedIn()) {
     uni.reLaunch({ url: '/pages/login/login' })
     return
   }
+  loadStats()
   load(true)
 })
 
@@ -79,6 +126,35 @@ onReachBottom(() => {
 })
 
 function search() {
+  load(true)
+}
+
+async function loadStats() {
+  try {
+    const data = await categoryStats()
+    if (Array.isArray(data.stats) && data.stats.length) stats.value = data.stats
+    if (data.total) statsTotal.value = data.total
+  } catch (err) {
+    // 统计加载失败不阻塞商品列表
+  }
+}
+
+function toggleCategory(category) {
+  activeCategory.value = activeCategory.value === category ? '' : category
+  load(true)
+}
+
+function clearCategory() {
+  activeCategory.value = ''
+  load(true)
+}
+
+function toggleStockIn() {
+  showStockIn.value = !showStockIn.value
+}
+
+function onStockInDone() {
+  loadStats()
   load(true)
 }
 
@@ -93,6 +169,7 @@ async function load(reset) {
   try {
     const data = await products({
       keyword: keyword.value.trim(),
+      category: activeCategory.value,
       page: page.value,
       pageSize
     })
@@ -126,6 +203,7 @@ function remove(p) {
       try {
         await deleteProduct(p.id)
         uni.showToast({ title: '已删除', icon: 'success' })
+        loadStats()
         load(true)
       } catch (err) {
         uni.showToast({ title: err.message || '删除失败', icon: 'none' })
@@ -152,6 +230,81 @@ function remove(p) {
   height: 80rpx;
   padding: 0 22rpx;
   font-size: 26rpx;
+}
+
+.stats-card {
+  padding-bottom: 20rpx;
+}
+
+.cat-stats {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12rpx;
+}
+
+.cat-stat {
+  text-align: center;
+  padding: 16rpx 6rpx;
+  border-radius: 16rpx;
+  background: #f7f8fb;
+  border: 1rpx solid transparent;
+}
+
+.cat-stat.active {
+  background: #f0f3ff;
+  border-color: #3b5bfd;
+}
+
+.cat-name {
+  font-size: 22rpx;
+  color: #6b7280;
+  margin-bottom: 8rpx;
+  white-space: nowrap;
+}
+
+.cat-value {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #1f2430;
+  line-height: 1.2;
+}
+
+.cat-sku {
+  font-size: 20rpx;
+  color: #8a8f99;
+  margin-top: 4rpx;
+}
+
+.cat-filter-tip {
+  margin-top: 14rpx;
+  text-align: center;
+  font-size: 24rpx;
+  color: #3b5bfd;
+}
+
+.action-row {
+  display: flex;
+  gap: 16rpx;
+  margin-bottom: 24rpx;
+}
+
+.action-btn {
+  flex: 1;
+}
+
+.stockin-panel {
+  margin-bottom: 8rpx;
+}
+
+.link {
+  font-size: 24rpx;
+  color: #3b5bfd;
+  font-weight: 400;
+}
+
+.cat-tag {
+  color: #3b5bfd;
+  font-weight: 600;
 }
 
 .product-card {

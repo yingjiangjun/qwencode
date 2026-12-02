@@ -24,7 +24,7 @@
       </view>
     </view>
 
-    <button class="btn btn-primary btn-block action-btn" @click="goStock">📷 拍照入库 / 出库</button>
+    <button class="btn btn-primary btn-block action-btn" @click="goStock">📤 快速出库</button>
 
     <view class="card">
       <view class="section-title">⚠️ 库存预警（≤ 警戒线）</view>

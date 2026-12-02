@@ -1,11 +1,11 @@
 const express = require('express');
-const { db } = require('../db');
+const { db, STOCK_CATEGORIES } = require('../db');
 const { authMiddleware } = require('../token');
 
 const router = express.Router();
 router.use(authMiddleware);
 
-const CATEGORIES = ['上衣', '裤装', '裙装', '外套', '内衣', '鞋靴', '配饰', '其他'];
+const CATEGORIES = STOCK_CATEGORIES;
 
 // 生成 13 位店内条码（前缀 20 + EAN-13 校验位）
 function generateBarcode() {
@@ -25,7 +25,7 @@ function normalizeProduct(body) {
   const p = {};
   p.barcode = String(body.barcode ?? '').trim();
   p.name = String(body.name ?? '').trim();
-  p.category = CATEGORIES.includes(body.category) ? body.category : '其他';
+  p.category = CATEGORIES.includes(body.category) ? body.category : CATEGORIES[0];
   p.color = String(body.color ?? '').trim();
   p.size = String(body.size ?? '').trim();
   p.style_no = String(body.style_no ?? '').trim();
@@ -35,17 +35,25 @@ function normalizeProduct(body) {
   return p;
 }
 
-// GET /api/products?keyword=&page=&pageSize=
+// GET /api/products?keyword=&category=&page=&pageSize=
 router.get('/', (req, res) => {
   const keyword = String(req.query.keyword ?? '').trim();
+  const category = String(req.query.category ?? '').trim();
   const page = Math.max(1, parseInt(req.query.page, 10) || 1);
   const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize, 10) || 20));
 
-  const where = keyword
-    ? 'WHERE barcode LIKE ? OR name LIKE ? OR style_no LIKE ? OR category LIKE ? OR color LIKE ?'
-    : '';
-  const like = `%${keyword}%`;
-  const params = keyword ? [like, like, like, like, like] : [];
+  const conditions = [];
+  const params = [];
+  if (keyword) {
+    conditions.push('(barcode LIKE ? OR name LIKE ? OR style_no LIKE ? OR category LIKE ? OR color LIKE ?)');
+    const like = `%${keyword}%`;
+    params.push(like, like, like, like, like);
+  }
+  if (CATEGORIES.includes(category)) {
+    conditions.push('category = ?');
+    params.push(category);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
   const total = db.prepare(`SELECT COUNT(*) AS c FROM products ${where}`).get(...params).c;
   const list = db
@@ -53,6 +61,29 @@ router.get('/', (req, res) => {
     .all(...params, pageSize, (page - 1) * pageSize);
 
   res.json({ list, total, page, pageSize });
+});
+
+// GET /api/products/category-stats —— 五个分类的库存统计（无商品的分类补 0）
+router.get('/category-stats', (req, res) => {
+  const rows = db
+    .prepare('SELECT category, COUNT(*) AS skuCount, IFNULL(SUM(stock_qty), 0) AS stockQty FROM products GROUP BY category')
+    .all();
+  const byCategory = new Map(rows.map((row) => [row.category, row]));
+
+  const stats = CATEGORIES.map((category) => {
+    const row = byCategory.get(category);
+    return {
+      category,
+      skuCount: row ? row.skuCount : 0,
+      stockQty: row ? row.stockQty : 0
+    };
+  });
+  const total = stats.reduce(
+    (acc, item) => ({ skuCount: acc.skuCount + item.skuCount, stockQty: acc.stockQty + item.stockQty }),
+    { skuCount: 0, stockQty: 0 }
+  );
+
+  res.json({ stats, total });
 });
 
 // GET /api/products/barcode/:code —— 扫码查询

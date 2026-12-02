@@ -1,7 +1,8 @@
+const path = require('path');
 const express = require('express');
 const multer = require('multer');
 const { authMiddleware } = require('../token');
-const { db } = require('../db');
+const { db, STOCK_CATEGORIES } = require('../db');
 
 const router = express.Router();
 router.use(authMiddleware);
@@ -18,17 +19,15 @@ const VISION_MODELS = (
 const API_URL = 'https://open.bigmodel.cn/api/paas/v4/chat/completions';
 const TIMEOUT_MS = 90_000;
 
-const CATEGORIES = ['上衣', '裤装', '裙装', '外套', '内衣', '鞋靴', '配饰', '其他'];
+const CATEGORIES = STOCK_CATEGORIES;
 
-// 模型常返回具体品类名（如「衬衫」），映射回系统枚举
+// 模型常返回具体品类名或季节名（如「衬衫」「羽绒服」），映射回系统五分类
 const CATEGORY_ALIAS = {
-  上衣: ['上衣', '衬衫', '衬衣', 'T恤', 't恤', '卫衣', '毛衣', '针织衫', '马甲', '背心', '开衫'],
-  裤装: ['裤装', '裤子', '牛仔裤', '西裤', '休闲裤', '短裤', '长裤', '阔腿裤', '工装裤'],
-  裙装: ['裙装', '裙子', '连衣裙', '半身裙', '长裙', '短裙', '吊带裙'],
-  外套: ['外套', '夹克', '大衣', '风衣', '羽绒服', '棉服', '西装', '冲锋衣'],
-  内衣: ['内衣', '内裤', '文胸', '袜子', '打底', '保暖衣', '睡衣'],
-  鞋靴: ['鞋靴', '鞋', '靴', '运动鞋', '皮鞋', '凉鞋', '高跟鞋', '拖鞋'],
-  配饰: ['配饰', '帽子', '围巾', '手套', '腰带', '包', '背包', '手提包', '墨镜'],
+  春装: ['春装', '春季', '春', '衬衫', '衬衣', '长袖T恤', '长袖t恤', '薄外套', '西裤', '休闲裤', '阔腿裤', '工装裤'],
+  夏装: ['夏装', '夏季', '夏', 'T恤', 't恤', '短袖', '短裤', '裙装', '裙子', '连衣裙', '半身裙', '吊带裙', '吊带', '背心', '雪纺', '凉鞋', '防晒'],
+  秋装: ['秋装', '秋季', '秋', '卫衣', '牛仔', '针织', '开衫', '风衣', '夹克', '西装', '长裤', '毛衣', '秋裤'],
+  冬装: ['冬装', '冬季', '冬', '羽绒', '棉服', '大衣', '保暖', '加厚', '毛呢', '皮草', '冲锋衣'],
+  快销: ['快销', '配饰', '帽', '围巾', '手套', '腰带', '包', '墨镜', '内衣', '内裤', '文胸', '袜', '睡衣', '打底', '鞋', '靴', '拖鞋'],
 };
 
 function normalizeCategory(value) {
@@ -38,43 +37,80 @@ function normalizeCategory(value) {
   for (const [category, aliases] of Object.entries(CATEGORY_ALIAS)) {
     if (aliases.some((alias) => v.includes(alias))) return category;
   }
-  return '其他';
+  return '';
 }
 
 const SYSTEM_PROMPT = [
-  '你是服装仓库的入库识别助手。用户会提供服装图片（可能包含服装全图，以及吊牌/洗水标特写）。',
+  '你是服装仓库的商品识别助手。用户会提供服装图片（可能包含服装全图，以及吊牌/洗水标特写）。',
   '请从图片中提取商品信息，只返回一个 JSON 对象，不要输出任何解释、markdown 代码块或多余文字。',
   'JSON 字段如下（无法识别的字段填空字符串 ""）：',
-  '{"name":"商品名称","category":"品类","color":"颜色","size":"尺码","style_no":"款号/货号","barcode":"条码数字串"}',
-  `category 必须是以下之一：${CATEGORIES.join('/')}；不在列表内则填 "其他"。`,
+  '{"name":"商品名称","category":"分类","color":"颜色","size":"尺码","style_no":"款号/货号","barcode":"条码数字串"}',
+  `category 必须是以下之一：${CATEGORIES.join('/')}；无法判断时填空字符串。`,
   '条码要逐位读准，只保留数字；看不清就填空字符串，不要猜。',
 ].join('\n');
+
+const EXT_MIME = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+};
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024, files: 8 },
   fileFilter: (req, file, cb) => {
-    const ok = /^image\//.test(file.mimetype) || /^video\//.test(file.mimetype);
+    // 部分小程序 / App 上传时 mimetype 为 application/octet-stream，按扩展名兜底
+    const ok = /^(image|video)\//.test(file.mimetype || '') || EXT_MIME[path.extname(file.originalname || '').toLowerCase()];
     cb(ok ? null : new Error('仅支持图片或视频文件'), ok);
   },
 });
 
+function mimeOf(file) {
+  if (/^(image|video)\//.test(file.mimetype || '')) return file.mimetype;
+  return EXT_MIME[path.extname(file.originalname || '').toLowerCase()] || 'image/jpeg';
+}
+
 function dataUrl(buffer, mime) {
   return `data:${mime};base64,${buffer.toString('base64')}`;
+}
+
+// formData 里的 images 可能是 JSON 字符串（小程序附加图），也可能是数组（JSON 请求）
+function parseImages(value) {
+  if (!value) return [];
+  if (Array.isArray(value)) return value;
+  if (typeof value !== 'string') return [];
+  const text = value.trim();
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) return parsed;
+    if (typeof parsed === 'string') return [parsed];
+  } catch {
+    return [text];
+  }
+  return [];
 }
 
 // 把 multipart 文件数组 / JSON body 统一转成 GLM 的 multimodal content 列表
 function buildContents(files, body) {
   const contents = [];
   for (const f of files || []) {
-    const url = dataUrl(f.buffer, f.mimetype);
-    if (/^video\//.test(f.mimetype)) {
+    const mime = mimeOf(f);
+    const url = dataUrl(f.buffer, mime);
+    if (/^video\//.test(mime)) {
       contents.push({ type: 'video_url', video_url: { url } });
     } else {
       contents.push({ type: 'image_url', image_url: { url } });
     }
   }
-  for (const img of body?.images || []) {
+  for (const img of parseImages(body?.images)) {
     if (typeof img !== 'string' || !img) continue;
     const url = img.startsWith('data:') ? img : `data:image/jpeg;base64,${img}`;
     contents.push({ type: 'image_url', image_url: { url } });
@@ -201,6 +237,8 @@ async function handle(req, res) {
   if (contents.length === 0) {
     return res.status(400).json({ error: '请上传至少一张图片/一个视频，或提供 images/video_url' });
   }
+  const fileInfo = (req.files || []).map((f) => `${mimeOf(f)} ${Math.round(f.size / 1024)}KB`).join(', ');
+  console.log(`[recognize] 收到 ${contents.length} 项：${fileInfo || 'base64 数据'}`);
   const { content, model } = await callVision(contents);
   const { fields, raw: rawText } = parseFields(content);
   const matched = matchProduct(fields);

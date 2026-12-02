@@ -23,7 +23,7 @@
     {
       "path": "pages/stock/stock",
       "style": {
-        "navigationBarTitleText": "拍照出入库"
+        "navigationBarTitleText": "快速出库"
       }
     },
     {
@@ -61,7 +61,7 @@
       },
       {
         "pagePath": "pages/stock/stock",
-        "text": "拍照出入库"
+        "text": "快速出库"
       },
       {
         "pagePath": "pages/records/records",

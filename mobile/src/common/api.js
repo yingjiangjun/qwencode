@@ -109,6 +109,11 @@ export function productByBarcode(barcode) {
   return request(`/products/barcode/${encodeURIComponent(barcode)}`)
 }
 
+// 五个分类的库存统计：{ stats: [{ category, skuCount, stockQty }], total }
+export function categoryStats() {
+  return request('/products/category-stats')
+}
+
 export function createProduct(data) {
   return request('/products', { method: 'POST', data })
 }
@@ -129,14 +134,107 @@ export function records(params = {}) {
   return request(`/records?${qs(params)}`)
 }
 
-// 智谱 GLM-4 视觉识别：images 为 base64（或 dataURL）字符串数组
+// 智谱 GLM-4 视觉识别：photos 为 image.js 中 choosePhoto() 返回的压缩图片对象。
+// 照片以 multipart/form-data 上传，由服务器调用 GLM-4 识别。
 // 返回 { fields: { name, category, color, size, style_no, barcode }, matched, model, raw }
-export function recognizeImages(images) {
-  return request('/recognize', {
-    method: 'POST',
-    data: { images }
+export function recognizePhotos(photos) {
+  const list = (photos || []).filter((p) => p && (p.blob || p.path))
+  if (!list.length) return Promise.reject(new Error('请先拍照'))
+  // #ifdef H5
+  return uploadPhotosH5(list)
+  // #endif
+  // #ifndef H5
+  return uploadPhotosNative(list)
+  // #endif
+}
+
+// #ifdef H5
+function uploadPhotosH5(photos) {
+  return new Promise((resolve, reject) => {
+    const form = new FormData()
+    photos.forEach((photo, index) => {
+      if (photo.blob) form.append('images', photo.blob, `photo-${index + 1}.jpg`)
+    })
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', getApiBase() + '/recognize')
+    const token = getToken()
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.timeout = 120000
+    xhr.onload = () => {
+      let data = {}
+      try {
+        data = JSON.parse(xhr.responseText || '{}')
+      } catch {
+        data = {}
+      }
+      if (xhr.status === 401) {
+        clearAuth()
+        uni.reLaunch({ url: '/pages/login/login' })
+        reject(new Error('登录已过期，请重新登录'))
+        return
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data)
+      } else {
+        reject(new Error(data.error || `识别失败 (${xhr.status})`))
+      }
+    }
+    xhr.onerror = () => reject(new Error('网络请求失败'))
+    xhr.ontimeout = () => reject(new Error('识别超时，请重试'))
+    xhr.send(form)
   })
 }
+// #endif
+
+// #ifndef H5
+// 小程序 uploadFile 一次只能传一个文件：首张走文件上传，其余压缩图以 base64 放在 formData.images 中
+async function uploadPhotosNative(photos) {
+  const [primary, ...rest] = photos
+  const formData = {}
+  if (rest.length) {
+    const bases = []
+    for (const photo of rest) {
+      try {
+        const base64 = photo.base64 || (await fileToBase64(photo.path))
+        if (base64) bases.push(base64)
+      } catch {
+        // 单张附加图读取失败不影响主图识别
+      }
+    }
+    if (bases.length) formData.images = JSON.stringify(bases)
+  }
+  return new Promise((resolve, reject) => {
+    uni.uploadFile({
+      url: getApiBase() + '/recognize',
+      filePath: primary.path,
+      name: 'images',
+      header: { Authorization: `Bearer ${getToken()}` },
+      formData,
+      timeout: 120000,
+      success: (res) => {
+        let data = {}
+        try {
+          data = JSON.parse(res.data || '{}')
+        } catch {
+          data = {}
+        }
+        if (res.statusCode === 401) {
+          clearAuth()
+          uni.reLaunch({ url: '/pages/login/login' })
+          reject(new Error('登录已过期，请重新登录'))
+          return
+        }
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          resolve(data)
+        } else {
+          reject(new Error(data.error || `识别失败 (${res.statusCode})`))
+        }
+      },
+      fail: (err) => reject(new Error((err && err.errMsg) || '上传识别失败'))
+    })
+  })
+}
+// #endif
 
 // 把本地图片临时路径（uni.chooseImage 的 tempFilePaths）转成纯 base64 字符串
 export function fileToBase64(filePath) {

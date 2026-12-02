@@ -7,19 +7,16 @@
 - Android App
 - iOS App
 
-核心新增：**拍照入库 / 出库**。先拍服装全图，再拍标签特写，用标签上的条码 / 款号 / 尺码 / 颜色匹配商品。
+核心流程：**商品管理页拍照入库、快速出库页拍照出库**。先拍服装全图，再拍标签特写，用标签上的条码 / 款号 / 尺码 / 颜色匹配商品。
 
 ## 当前实现
 
-- 登录、库存看板、商品列表、商品新增/编辑、拍照出入库、流水查询。
-- 拍照：`uni.chooseImage`，全图与标签图各一张，可重拍。
-- 匹配：当前为 **Mock 模式 + 手动输入**。
-  - 手动输入条码、款号或商品名；
-  - 13 位条码走精确查询 `/api/products/barcode/:code`；
-  - 其他关键词走 `/api/products?keyword=` 模糊搜索；
-  - 选中候选后，调用现有 `/api/stock/in` 或 `/api/stock/out`。
+- 登录、库存看板、商品列表（五分类库存统计与筛选）、商品新增/编辑、商品管理内置拍照入库、快速出库、流水查询。
+- 商品分类：春装 / 夏装 / 秋装 / 冬装 / 快销；商品管理页顶部展示各分类库存与款数，点击可筛选商品列表。
+- 拍照：`uni.chooseImage`，全图与标签图各一张，可重拍；照片在前端压缩（H5 canvas / App 与小程序 `uni.compressImage`，最长边 1280、JPEG 质量约 0.72）后以 multipart 上传到 `/api/recognize`，由服务器调用智谱 GLM-4V 识别，`VISION_MOCK` 已关闭。
+- 匹配：手动输入条码、款号或商品名；13 位条码走精确查询 `/api/products/barcode/:code`，其他关键词走 `/api/products?keyword=` 模糊搜索。
+- 入库在商品管理页完成（`POST /api/stock/in`）；出库在快速出库页完成（`POST /api/stock/out`）。
 - 微信小程序 / App 额外显示“扫码”按钮（`uni.scanCode`），H5 不显示。
-- 真实 OCR / 视觉识别接口已预留：`src/common/config.js` 的 `VISION_MOCK`。
 
 ## 商品缩略图
 
@@ -139,52 +136,55 @@ mobile/
 │   ├── pages.json              页面 / tabBar 配置
 │   ├── manifest.json           App / 小程序配置
 │   ├── common/
-│   │   ├── api.js              请求封装、登录、商品、库存、流水 API
+│   │   ├── api.js              请求封装、登录、商品、库存、流水、图片上传识别 API
+│   │   ├── image.js            拍照 / 选图 + 压缩（H5 canvas / App 与小程序 compressImage）
+│   │   ├── categories.js       五分类常量
 │   │   └── config.js           API 地址、VISION_MOCK 开关
+│   ├── components/
+│   │   └── stock-flow/         拍照识别 + 匹配 + 出入库复用组件
 │   └── pages/
 │       ├── login/              登录 + 服务器地址
 │       ├── dashboard/          看板
-│       ├── products/           商品列表 / 搜索
+│       ├── products/           商品列表 / 搜索 / 分类统计 / 拍照入库
 │       ├── product-edit/       商品新增 / 编辑
-│       ├── stock/              拍照出入库（核心）
+│       ├── stock/              快速出库
 │       └── records/            流水查询
 ├── vite.config.js              /api 代理
 └── package.json
 ```
 
-## 接入真实 OCR / 视觉识别
+## 视觉识别（已接入 GLM-4V）
 
-当前 `recognize()` 在 Mock 模式下只提示手动输入，不会读取照片。接入真实服务时按下面做：
+识别流程：拍照 → 前端压缩（最长边 1280px，JPEG）→ `multipart/form-data` 上传到 `POST /api/recognize` → 服务器把图片转成 data URL 调用智谱 BigModel 的 `glm-4.6v-flash`，限流时自动回退到 `glm-4v-flash`。`server/.env` 需配置 `ZHIPU_API_KEY`（GLM-4 为云端 API，无需在服务器本地安装模型）。接口同时兼容 JSON base64 请求。返回结构：
 
-1. 后端新增 `POST /api/vision/recognize`，接收两张图片（multipart）：
-   - `full_image`：服装全图；
-   - `label_image`：标签特写。
-2. 后端调用 OCR / 多模态模型，返回：
-   ```json
-   {
-     "barcode": "6901001001012",
-     "style_no": "TS-2026-001",
-     "size": "M",
-     "color": "白色",
-     "text": "识别出的原始文本",
-     "candidates": []
-   }
-   ```
-3. 前端把 `VISION_MOCK` 改为 `false`，在 `recognize()` 中：
-   - 用 `uni.uploadFile` 上传两张图；
-   - 用返回的 `barcode` 或 `style_no` 填入 `keyword`；
-   - 调用现有 `search()` 展示候选，用户确认后提交出入库。
-4. 建议的识别服务：
-   - 腾讯云 OCR：通用印刷体 / 条码识别，和微信生态近；
-   - 百度 OCR：中文标签文字识别；
-   - 阿里云百炼 Qwen-VL：同时读标签、看服装属性，适合做全图属性兜底。
-5. 标签优先策略：条码/款号是主键；全图用于人工确认，或在标签识别失败时用品类/颜色/款式做候选排序。
+```json
+{
+  "fields": {
+    "name": "纯棉基础T恤",
+    "category": "夏装",
+    "color": "白色",
+    "size": "M",
+    "style_no": "TS-2026-001",
+    "barcode": "6901001001012"
+  },
+  "matched": { "id": 1, "barcode": "6901001001012", "stock_qty": 120 },
+  "model": "glm-4.6v-flash"
+}
+```
+
+匹配策略：
+
+- 条码 / 款号命中已有商品时直接选中；
+- 否则用品名做候选搜索；
+- 商品管理页的拍照入库在未匹配时可一键新增商品，并预填识别信息。
+
+若要更换其他识别服务，保持上述返回结构即可。
 
 如果要把两张照片作为出入库凭证保存，需要后端再加图片上传接口，并在 `records` 表增加 `image_full`、`image_label` 字段；前端在提交库存时带上返回的图片 URL。
 
 ## 已知限制
 
-- 当前没有真正的 OCR；“识别并匹配”只提示 Mock 模式，匹配靠手动输入或扫码。
+- 视觉识别依赖智谱 GLM-4V 云 API，需在 `server/.env` 配置 `ZHIPU_API_KEY`；免费模型高峰期可能限流。
 - 微信小程序 AppID、Android 签名、iOS 证书需要你提供/配置，代码里是占位。
 - 这套 `mobile/` 是新的 uni-app 工程；原有 `app/dist/build/h5` 仍保留，互不影响。
 - 真机调试时后端必须能被手机访问；`127.0.0.1` 只适用于电脑本机 H5。

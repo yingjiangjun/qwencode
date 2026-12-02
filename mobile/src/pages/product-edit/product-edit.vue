@@ -80,10 +80,12 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import { createProduct, productByBarcode, updateProduct, resolveImage, getToken, clearAuth, recognizeImages, fileToBase64 } from '../../common/api'
+import { createProduct, productByBarcode, updateProduct, resolveImage, getToken, clearAuth, recognizePhotos } from '../../common/api'
+import { PRODUCT_CATEGORIES, DEFAULT_CATEGORY } from '../../common/categories'
+import { choosePhoto, formatSize } from '../../common/image'
 import { getApiBase } from '../../common/config'
 
-const categories = ['上衣', '裤装', '裙装', '外套', '内衣', '鞋靴', '配饰', '其他']
+const categories = PRODUCT_CATEGORIES
 const productId = ref(null)
 const isEdit = computed(() => !!productId.value)
 const saving = ref(false)
@@ -94,7 +96,7 @@ const recognizeErr = ref(false)
 
 const form = reactive({
   name: '',
-  category: '上衣',
+  category: DEFAULT_CATEGORY,
   color: '',
   size: '',
   style_no: '',
@@ -123,7 +125,7 @@ onLoad(async (options = {}) => {
     const p = data.product
     productId.value = p.id
     form.name = p.name
-    form.category = p.category || '其他'
+    form.category = categories.includes(p.category) ? p.category : DEFAULT_CATEGORY
     form.color = p.color || ''
     form.size = p.size || ''
     form.style_no = p.style_no || ''
@@ -140,7 +142,10 @@ onLoad(async (options = {}) => {
 
 function applyPrefill(options, barcode) {
   if (options.name) form.name = decodeURIComponent(options.name)
-  if (options.category && categories.includes(options.category)) form.category = options.category
+  if (options.category) {
+    const category = decodeURIComponent(options.category)
+    if (categories.includes(category)) form.category = category
+  }
   if (options.color) form.color = decodeURIComponent(options.color)
   if (options.size) form.size = decodeURIComponent(options.size)
   if (options.style_no) form.style_no = decodeURIComponent(options.style_no)
@@ -148,58 +153,53 @@ function applyPrefill(options, barcode) {
 }
 
 function onCategoryChange(e) {
-  form.category = categories[Number(e.detail.value)] || '其他'
+  form.category = categories[Number(e.detail.value)] || DEFAULT_CATEGORY
 }
 
 function clearImage() {
   form.image_url = ''
 }
 
-function recognizeAndFill() {
-  uni.chooseImage({
-    count: 1,
-    sizeType: ['compressed'],
-    sourceType: ['camera', 'album'],
-    success: async (res) => {
-      const filePath = res.tempFilePaths && res.tempFilePaths[0]
-      if (!filePath) return
-      recognizing.value = true
-      recognizeTip.value = ''
-      recognizeErr.value = false
-      try {
-        const base64 = await fileToBase64(filePath)
-        const data = await recognizeImages([base64])
-        const f = data.fields || {}
-        let changed = false
-        // form 是 reactive 对象，直接赋值
-        if (f.name) { form.name = f.name; changed = true }
-        if (f.category && categories.includes(f.category)) { form.category = f.category; changed = true }
-        if (f.color) { form.color = f.color; changed = true }
-        if (f.size) { form.size = f.size; changed = true }
-        if (f.style_no) { form.style_no = f.style_no; changed = true }
-        if (f.barcode) { form.barcode = f.barcode; changed = true }
+async function recognizeAndFill() {
+  let photo
+  try {
+    photo = await choosePhoto()
+  } catch (err) {
+    if (err && err.canceled) return
+    uni.showToast({ title: err.message || '拍照失败', icon: 'none' })
+    return
+  }
+  recognizing.value = true
+  const size = formatSize(photo.size)
+  recognizeTip.value = size ? `照片已压缩（${size}），正在上传识别…` : '正在上传识别…'
+  recognizeErr.value = false
+  try {
+    const data = await recognizePhotos([photo])
+    const f = data.fields || {}
+    let changed = false
+    // form 是 reactive 对象，直接赋值
+    if (f.name) { form.name = f.name; changed = true }
+    if (f.category && categories.includes(f.category)) { form.category = f.category; changed = true }
+    if (f.color) { form.color = f.color; changed = true }
+    if (f.size) { form.size = f.size; changed = true }
+    if (f.style_no) { form.style_no = f.style_no; changed = true }
+    if (f.barcode) { form.barcode = f.barcode; changed = true }
 
-        if (changed) {
-          const summary = [f.name, f.category, f.color, f.size, f.style_no, f.barcode].filter(Boolean).join(' / ')
-          recognizeTip.value = `已识别并自动填充：${summary}（模型 ${data.model}）`
-          uni.showToast({ title: '已自动填充', icon: 'success' })
-        } else {
-          recognizeTip.value = '未识别到有效信息，请重拍更清晰的照片'
-          uni.showToast({ title: recognizeTip.value, icon: 'none' })
-        }
-      } catch (err) {
-        recognizeErr.value = true
-        recognizeTip.value = err.message || '识别失败'
-        uni.showToast({ title: err.message || '识别失败', icon: 'none' })
-      } finally {
-        recognizing.value = false
-      }
-    },
-    fail: (err) => {
-      if (err && err.errMsg && err.errMsg.includes('cancel')) return
-      uni.showToast({ title: '拍照失败，请检查相机权限', icon: 'none' })
+    if (changed) {
+      const summary = [f.name, f.category, f.color, f.size, f.style_no, f.barcode].filter(Boolean).join(' / ')
+      recognizeTip.value = `已识别并自动填充：${summary}（模型 ${data.model}）`
+      uni.showToast({ title: '已自动填充', icon: 'success' })
+    } else {
+      recognizeTip.value = '未识别到有效信息，请重拍更清晰的照片'
+      uni.showToast({ title: recognizeTip.value, icon: 'none' })
     }
-  })
+  } catch (err) {
+    recognizeErr.value = true
+    recognizeTip.value = err.message || '识别失败'
+    uni.showToast({ title: err.message || '识别失败', icon: 'none' })
+  } finally {
+    recognizing.value = false
+  }
 }
 
 function chooseAndUpload() {
