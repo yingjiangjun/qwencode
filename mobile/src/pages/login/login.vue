@@ -3,7 +3,7 @@
     <view class="login-card">
       <view class="logo">👕</view>
       <view class="title">服装仓库管理</view>
-      <view class="sub">WMS · 库存 · 智能识别</view>
+      <view class="sub">WMS · 库存 · 拍照出入库</view>
 
       <view class="field">
         <text class="label">账号</text>

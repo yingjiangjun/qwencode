@@ -1,4 +1,5 @@
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 const multer = require('multer');
 const { authMiddleware } = require('../token');
@@ -17,7 +18,14 @@ const VISION_MODELS = (
   'glm-4.6v-flash,glm-4v-flash'
 ).split(',').map((s) => s.trim()).filter(Boolean);
 const API_URL = 'https://open.bigmodel.cn/api/paas/v4/chat/completions';
-const TIMEOUT_MS = 90_000;
+const TIMEOUT_MS = Number(process.env.VISION_TIMEOUT_MS) || 15_000;
+const HEDGE_DELAY_MS = Number(process.env.VISION_HEDGE_MS) || 1_500;
+const MAX_TOKENS = Number(process.env.VISION_MAX_TOKENS) || 128;
+
+// 同一组图片 10 分钟内重复识别直接复用字段（重试/连点不再等待模型）
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const CACHE_MAX = 100;
+const resultCache = new Map();
 
 const CATEGORIES = STOCK_CATEGORIES;
 
@@ -121,9 +129,14 @@ function buildContents(files, body) {
   return contents;
 }
 
-async function callVisionOnce(model, contents) {
+async function callVisionOnce(model, contents, externalSignal) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const abort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener('abort', abort, { once: true });
+  }
   try {
     const response = await fetch(API_URL, {
       method: 'POST',
@@ -138,17 +151,17 @@ async function callVisionOnce(model, contents) {
           { role: 'user', content: contents },
         ],
         temperature: 0.1,
+        max_tokens: MAX_TOKENS,
       }),
       signal: controller.signal,
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.error) {
       const err = data.error || {};
-      let message = err.message || `智谱接口错误 HTTP ${response.status}`;
-      if (err.code === '1113') {
-        message = '智谱账户余额不足或没有可用资源包，请先到 open.bigmodel.cn 充值';
-      } else if (err.code === '1305') {
-        message = '该模型当前访问量过大，请稍后再试';
+      console.warn(`[recognize] 上游接口错误 code=${err.code || ''} status=${response.status} message=${err.message || ''}`);
+      let message = '识别服务暂不可用，请稍后重试';
+      if (err.code === '1305') {
+        message = '当前访问量过大，请稍后再试';
       }
       const error = new Error(message);
       error.code = err.code;
@@ -156,30 +169,85 @@ async function callVisionOnce(model, contents) {
       throw error;
     }
     const content = data?.choices?.[0]?.message?.content;
-    if (!content) throw new Error('模型未返回识别结果');
+    if (!content) throw new Error('未返回识别结果');
     return String(content);
   } finally {
     clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener('abort', abort);
   }
 }
 
-async function callVision(contents) {
+// 多模型“对冲”调用：主模型失败立即换下一个；主模型 1.5s 未返回就并行启动下一个，
+// 谁先成功用谁，避免被限流或慢模型拖住。
+async function callVision(contents, outerSignal) {
   if (!API_KEY) {
-    throw new Error('未配置 ZHIPU_API_KEY，请在 server/.env 中填写智谱 API Key');
+    throw new Error('识别服务未配置，请联系管理员');
   }
-  let lastError = null;
-  for (const model of VISION_MODELS) {
-    try {
-      const content = await callVisionOnce(model, contents);
-      return { content, model };
-    } catch (err) {
+  if (!VISION_MODELS.length) {
+    throw new Error('识别服务未配置，请联系管理员');
+  }
+  const external = new AbortController();
+  const abortExternal = () => external.abort();
+  if (outerSignal) {
+    if (outerSignal.aborted) external.abort();
+    else outerSignal.addEventListener('abort', abortExternal, { once: true });
+  }
+  return new Promise((resolve, reject) => {
+    let next = 0;
+    let pending = 0;
+    let finished = false;
+    let lastError = null;
+    let hedgeTimer = null;
+
+    const cleanup = () => {
+      clearTimeout(hedgeTimer);
+      if (outerSignal) outerSignal.removeEventListener('abort', abortExternal);
+    };
+
+    const fail = (err) => {
+      if (finished) return;
       lastError = err;
-      if (VISION_MODELS.length > 1) {
-        console.warn(`[recognize] 模型 ${model} 调用失败（${err.message}），回退到下一个模型`);
+      if (next < VISION_MODELS.length) {
+        clearTimeout(hedgeTimer);
+        launch();
+      } else if (pending === 0) {
+        finished = true;
+        cleanup();
+        const timeout = lastError && lastError.name === 'AbortError';
+        reject(timeout ? new Error('识别超时，请重试') : (lastError || new Error('识别失败')));
       }
-    }
-  }
-  throw lastError || new Error('识别失败');
+    };
+
+    const launch = () => {
+      if (finished || next >= VISION_MODELS.length) return;
+      const model = VISION_MODELS[next++];
+      pending += 1;
+      callVisionOnce(model, contents, external.signal)
+        .then((content) => {
+          pending -= 1;
+          if (finished) return;
+          finished = true;
+          cleanup();
+          external.abort();
+          resolve({ content, model });
+        })
+        .catch((err) => {
+          pending -= 1;
+          if (VISION_MODELS.length > 1 && !(outerSignal && outerSignal.aborted)) {
+            console.warn(`[recognize] 模型 ${model} 调用失败（${err.message}）`);
+          }
+          fail(err);
+        });
+      if (next < VISION_MODELS.length) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = setTimeout(() => {
+          if (!finished && next < VISION_MODELS.length) launch();
+        }, HEDGE_DELAY_MS);
+      }
+    };
+
+    launch();
+  });
 }
 
 function parseFields(text) {
@@ -232,17 +300,147 @@ function matchProduct(fields) {
   return null;
 }
 
+function cacheKey(contents) {
+  return crypto.createHash('sha256').update(JSON.stringify(contents)).digest('hex');
+}
+
+function cacheGet(key) {
+  const hit = resultCache.get(key);
+  if (!hit) return null;
+  if (hit.expires < Date.now()) {
+    resultCache.delete(key);
+    return null;
+  }
+  return hit;
+}
+
+function cacheSet(key, value) {
+  if (resultCache.size >= CACHE_MAX) {
+    const oldest = resultCache.keys().next().value;
+    if (oldest) resultCache.delete(oldest);
+  }
+  resultCache.set(key, { ...value, expires: Date.now() + CACHE_TTL_MS });
+}
+
+// 全图负责名称/分类/颜色，标签特写负责条码/款号/尺码
+function mergeFields(fullFields, labelFields) {
+  const merged = { ...labelFields, ...fullFields };
+  for (const key of ['barcode', 'style_no', 'size']) {
+    if (labelFields[key]) merged[key] = labelFields[key];
+  }
+  for (const key of Object.keys(merged)) {
+    if (!merged[key] && labelFields[key]) merged[key] = labelFields[key];
+  }
+  return merged;
+}
+
+function parseLabelIndex(value, length) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n < length ? n : -1;
+}
+
 async function handle(req, res) {
+  const started = Date.now();
   const contents = buildContents(req.files, req.body || {});
   if (contents.length === 0) {
     return res.status(400).json({ error: '请上传至少一张图片/一个视频，或提供 images/video_url' });
   }
   const fileInfo = (req.files || []).map((f) => `${mimeOf(f)} ${Math.round(f.size / 1024)}KB`).join(', ');
   console.log(`[recognize] 收到 ${contents.length} 项：${fileInfo || 'base64 数据'}`);
-  const { content, model } = await callVision(contents);
-  const { fields, raw: rawText } = parseFields(content);
+
+  const labelIndex = parseLabelIndex(req.body?.label_index, contents.length);
+  const key = `${cacheKey(contents)}:${labelIndex}`;
+  const cached = cacheGet(key);
+  if (cached) {
+    cacheSet(key, cached);
+    const matched = matchProduct(cached.fields);
+    console.log(`[recognize] 缓存命中 ${Date.now() - started}ms`);
+    return res.json({
+      fields: cached.fields, matched, model: cached.model, raw: cached.raw,
+      cached: true, elapsed_ms: Date.now() - started,
+    });
+  }
+
+  let fields = null;
+  let model = '';
+  let rawText = '';
+  let route = 'all';
+
+  // 标签和全图并行识别：标签条码/款号命中库存就立刻返回；
+  // 未命中时两路结果都到了再合并，总耗时取较慢的一路，而不是相加。
+  if (labelIndex >= 0 && contents.length > 1) {
+    route = 'label+full';
+    const toResult = (promise) => promise
+      .then((r) => ({ ok: true, ...r }))
+      .catch((error) => ({ ok: false, error }));
+    const labelTask = toResult(callVision([contents[labelIndex]]));
+    const others = contents.filter((_, i) => i !== labelIndex);
+    const fullAbort = new AbortController();
+    const fullTask = others.length
+      ? toResult(callVision(others, fullAbort.signal))
+      : Promise.resolve(null);
+
+    const labelRes = await labelTask;
+    if (labelRes.ok) {
+      const labelParsed = parseFields(labelRes.content);
+      const labelMatched = matchProduct(labelParsed.fields);
+      if (labelMatched) {
+        fullAbort.abort(); // 标签已命中，取消还在跑的全图识别，省掉一次模型调用
+        fields = labelParsed.fields;
+        model = labelRes.model;
+        rawText = labelParsed.raw;
+        cacheSet(key, { fields, model, raw: rawText });
+        console.log(`[recognize] 标签直接命中 ${Date.now() - started}ms`);
+        return res.json({
+          fields, matched: labelMatched, model, raw: rawText,
+          cached: false, elapsed_ms: Date.now() - started,
+        });
+      }
+      const fullRes = await fullTask;
+      if (fullRes && fullRes.ok) {
+        const fullParsed = parseFields(fullRes.content);
+        fields = mergeFields(fullParsed.fields, labelParsed.fields);
+        model = fullRes.model;
+        rawText = fullParsed.raw;
+      } else {
+        if (fullRes && fullRes.error) {
+          console.warn(`[recognize] 全图识别失败，使用标签字段：${fullRes.error.message}`);
+        }
+        fields = labelParsed.fields;
+        model = labelRes.model;
+        rawText = labelParsed.raw;
+        route = 'label-only';
+      }
+    } else {
+      console.warn(`[recognize] 标签识别失败，尝试全图字段：${labelRes.error.message}`);
+      const fullRes = await fullTask;
+      if (fullRes && fullRes.ok) {
+        const fullParsed = parseFields(fullRes.content);
+        fields = fullParsed.fields;
+        model = fullRes.model;
+        rawText = fullParsed.raw;
+        route = 'full-only';
+      } else {
+        throw labelRes.error;
+      }
+    }
+  }
+
+  if (!fields) {
+    const result = await callVision(contents);
+    const parsed = parseFields(result.content);
+    fields = parsed.fields;
+    model = result.model;
+    rawText = parsed.raw;
+  }
+
   const matched = matchProduct(fields);
-  res.json({ fields, matched, model, raw: rawText });
+  cacheSet(key, { fields, model, raw: rawText });
+  console.log(`[recognize] 完成 route=${route} matched=${!!matched} ${Date.now() - started}ms`);
+  res.json({
+    fields, matched, model, raw: rawText,
+    cached: false, elapsed_ms: Date.now() - started,
+  });
 }
 
 // POST /api/recognize

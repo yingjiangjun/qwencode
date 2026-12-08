@@ -3,8 +3,7 @@
     <view class="card">
       <view class="recognize-box">
         <view class="section-title">
-          AI 拍照识别
-          <text class="muted mode-tag">GLM-4</text>
+          拍照识别
         </view>
         <button class="btn btn-outline btn-sm" :disabled="recognizing" @click="recognizeAndFill">
           {{ recognizing ? '识别中…' : '📷 拍照识别自动填表' }}
@@ -171,10 +170,16 @@ async function recognizeAndFill() {
   }
   recognizing.value = true
   const size = formatSize(photo.size)
-  recognizeTip.value = size ? `照片已压缩（${size}），正在上传识别…` : '正在上传识别…'
+  recognizeTip.value = size ? `照片已压缩（${size}），正在上传…` : '正在上传…'
   recognizeErr.value = false
   try {
-    const data = await recognizePhotos([photo])
+    const data = await recognizePhotos([photo], {
+      onProgress: (stage, percent) => {
+        recognizeTip.value = stage === 'upload'
+          ? `正在上传照片… ${percent}%`
+          : '照片已上传，正在识别…'
+      }
+    })
     const f = data.fields || {}
     let changed = false
     // form 是 reactive 对象，直接赋值
@@ -187,7 +192,7 @@ async function recognizeAndFill() {
 
     if (changed) {
       const summary = [f.name, f.category, f.color, f.size, f.style_no, f.barcode].filter(Boolean).join(' / ')
-      recognizeTip.value = `已识别并自动填充：${summary}（模型 ${data.model}）`
+      recognizeTip.value = `已识别并自动填充：${summary}`
       uni.showToast({ title: '已自动填充', icon: 'success' })
     } else {
       recognizeTip.value = '未识别到有效信息，请重拍更清晰的照片'

@@ -4,7 +4,7 @@ let DEFAULT_API_BASE = 'https://qingdunmier.online/api'
 DEFAULT_API_BASE = '/api'
 // #endif
 
-// 已接入智谱 GLM-4 视觉识别（/api/recognize），关闭 Mock
+// 已接入拍照识别（/api/recognize），关闭 Mock
 export const VISION_MOCK = false
 
 export function getDefaultApiBase() {

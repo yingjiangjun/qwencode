@@ -2,14 +2,18 @@
 // - H5：用 canvas 缩放并转 JPEG（uni.compressImage 在 H5 不可用）
 // - App / 小程序：用 uni.compressImage 按最长边缩放、质量 60
 
-const MAX_EDGE = 1280 // 压缩后最长边（px）
-const H5_QUALITY = 0.72 // H5 canvas JPEG 质量
+const DEFAULT_MAX_EDGE = 1280 // 默认压缩后最长边（px）
+const H5_QUALITY = 0.68 // H5 canvas JPEG 质量
+
+// 按用途区分尺寸：全图只需判断款式/颜色，标签特写需要更清晰以读取条码
+export const PHOTO_MAX_EDGE = { full: 960, label: 1280 }
 
 /**
  * 拍照或从相册选择一张图片，并完成压缩。
+ * @param {{sourceType?: string[], maxEdge?: number}} options
  * @returns {Promise<{path:string, preview:string, blob:File|null, width:number, height:number, size:number}>}
  */
-export function choosePhoto({ sourceType = ['camera', 'album'] } = {}) {
+export function choosePhoto({ sourceType = ['camera', 'album'], maxEdge = DEFAULT_MAX_EDGE } = {}) {
   return new Promise((resolve, reject) => {
     uni.chooseImage({
       count: 1,
@@ -22,7 +26,7 @@ export function choosePhoto({ sourceType = ['camera', 'album'] } = {}) {
           return
         }
         try {
-          resolve(await compressPhoto(filePath))
+          resolve(await compressPhoto(filePath, { maxEdge }))
         } catch (err) {
           reject(new Error(err.message || '图片压缩失败'))
         }
@@ -44,21 +48,21 @@ export function choosePhoto({ sourceType = ['camera', 'album'] } = {}) {
 /**
  * 压缩指定图片路径，返回可直接用于展示和上传的图片对象。
  */
-export async function compressPhoto(filePath) {
+export async function compressPhoto(filePath, { maxEdge = DEFAULT_MAX_EDGE } = {}) {
   // #ifdef H5
-  return compressH5(filePath)
+  return compressH5(filePath, maxEdge)
   // #endif
   // #ifndef H5
-  return compressNative(filePath)
+  return compressNative(filePath, maxEdge)
   // #endif
 }
 
-// 计算等比缩放后的尺寸，最长边不超过 MAX_EDGE；原本更小则保持原尺寸
-function fitWithin(width, height) {
+// 计算等比缩放后的尺寸，最长边不超过 maxEdge；原本更小则保持原尺寸
+function fitWithin(width, height, maxEdge = DEFAULT_MAX_EDGE) {
   const w = Number(width) || 0
   const h = Number(height) || 0
-  if (!w || !h) return { width: MAX_EDGE, height: MAX_EDGE }
-  const scale = Math.min(1, MAX_EDGE / Math.max(w, h))
+  if (!w || !h) return { width: maxEdge, height: maxEdge }
+  const scale = Math.min(1, maxEdge / Math.max(w, h))
   return {
     width: Math.max(1, Math.round(w * scale)),
     height: Math.max(1, Math.round(h * scale))
@@ -75,10 +79,10 @@ function loadImageElement(src) {
   })
 }
 
-async function compressH5(filePath) {
+async function compressH5(filePath, maxEdge) {
   try {
     const img = await loadImageElement(filePath)
-    const { width, height } = fitWithin(img.naturalWidth || img.width, img.naturalHeight || img.height)
+    const { width, height } = fitWithin(img.naturalWidth || img.width, img.naturalHeight || img.height, maxEdge)
     const canvas = document.createElement('canvas')
     canvas.width = width
     canvas.height = height
@@ -146,9 +150,9 @@ function getFileSize(filePath) {
   })
 }
 
-async function compressNative(filePath) {
+async function compressNative(filePath, maxEdge) {
   const info = await getImageInfo(filePath)
-  const target = info ? fitWithin(info.width, info.height) : null
+  const target = info ? fitWithin(info.width, info.height, maxEdge) : null
   const compressedPath = await new Promise((resolve) => {
     const options = {
       src: filePath,

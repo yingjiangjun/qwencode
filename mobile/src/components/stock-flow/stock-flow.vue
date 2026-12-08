@@ -3,7 +3,6 @@
     <view class="card">
       <view class="section-title">
         拍照识别
-        <text class="muted mode-tag">GLM-4 视觉识别</text>
       </view>
       <view class="photo-grid">
         <view class="photo-card" @click="takePhoto('full')">
@@ -143,7 +142,7 @@
 <script setup>
 import { ref } from 'vue'
 import { stock, products, productByBarcode, resolveImage, recognizePhotos } from '../../common/api'
-import { choosePhoto, formatSize } from '../../common/image'
+import { choosePhoto, formatSize, PHOTO_MAX_EDGE } from '../../common/image'
 
 const props = defineProps({
   mode: { type: String, default: 'in' }
@@ -169,7 +168,8 @@ const newProductFields = ref(null)
 
 async function takePhoto(which) {
   try {
-    const photo = await choosePhoto()
+    // 全图压缩得更小以加快上传和识别；标签保持 1280 便于读取条码
+    const photo = await choosePhoto({ maxEdge: which === 'full' ? PHOTO_MAX_EDGE.full : PHOTO_MAX_EDGE.label })
     if (which === 'full') fullPhoto.value = photo
     else labelPhoto.value = photo
     const size = formatSize(photo.size)
@@ -182,17 +182,27 @@ async function takePhoto(which) {
 }
 
 async function recognize() {
-  const photos = [fullPhoto.value, labelPhoto.value].filter(Boolean)
+  const photos = []
+  if (fullPhoto.value) photos.push(fullPhoto.value)
+  if (labelPhoto.value) photos.push(labelPhoto.value)
   if (!photos.length) {
     uni.showToast({ title: '请先拍摄服装全图或标签特写', icon: 'none' })
     return
   }
+  const labelIndex = labelPhoto.value ? photos.length - 1 : -1
   recognizing.value = true
-  recognizeTip.value = '正在上传压缩照片并识别…'
+  recognizeTip.value = '正在上传照片…'
   recognizeErr.value = false
   newProductFields.value = null
   try {
-    const data = await recognizePhotos(photos)
+    const data = await recognizePhotos(photos, {
+      labelIndex,
+      onProgress: (stage, percent) => {
+        recognizeTip.value = stage === 'upload'
+          ? `正在上传照片… ${percent}%`
+          : '照片已上传，正在识别…'
+      }
+    })
     const f = data.fields || {}
 
     const summary = []
@@ -203,7 +213,7 @@ async function recognize() {
     if (f.style_no) summary.push(`款号 ${f.style_no}`)
     if (f.barcode) summary.push(`条码 ${f.barcode}`)
     recognizeTip.value = summary.length
-      ? `识别结果：${summary.join(' · ')}（模型 ${data.model}）`
+      ? `识别结果：${summary.join(' · ')}`
       : '未识别到有效信息，请重拍更清晰的照片'
 
     // 1) 后端已按条码/款号匹配到已有商品 → 直接选中

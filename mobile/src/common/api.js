@@ -134,32 +134,44 @@ export function records(params = {}) {
   return request(`/records?${qs(params)}`)
 }
 
-// 智谱 GLM-4 视觉识别：photos 为 image.js 中 choosePhoto() 返回的压缩图片对象。
-// 照片以 multipart/form-data 上传，由服务器调用 GLM-4 识别。
-// 返回 { fields: { name, category, color, size, style_no, barcode }, matched, model, raw }
-export function recognizePhotos(photos) {
+const RECOGNIZE_TIMEOUT_MS = 45000
+
+// 拍照识别：photos 为 image.js 中 choosePhoto() 返回的压缩图片对象。
+// labelIndex 指出哪一张是标签特写，服务器会先只识别标签，命中库存则立即返回。
+// onProgress(stage, percent)：stage 为 'upload' 或 'recognize'。
+// 返回 { fields: { name, category, color, size, style_no, barcode }, matched, raw }
+export function recognizePhotos(photos, { labelIndex = -1, onProgress } = {}) {
   const list = (photos || []).filter((p) => p && (p.blob || p.path))
   if (!list.length) return Promise.reject(new Error('请先拍照'))
   // #ifdef H5
-  return uploadPhotosH5(list)
+  return uploadPhotosH5(list, labelIndex, onProgress)
   // #endif
   // #ifndef H5
-  return uploadPhotosNative(list)
+  return uploadPhotosNative(list, labelIndex, onProgress)
   // #endif
 }
 
 // #ifdef H5
-function uploadPhotosH5(photos) {
+function uploadPhotosH5(photos, labelIndex, onProgress) {
   return new Promise((resolve, reject) => {
     const form = new FormData()
     photos.forEach((photo, index) => {
       if (photo.blob) form.append('images', photo.blob, `photo-${index + 1}.jpg`)
     })
+    if (labelIndex >= 0) form.append('label_index', String(labelIndex))
     const xhr = new XMLHttpRequest()
     xhr.open('POST', getApiBase() + '/recognize')
     const token = getToken()
     if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
-    xhr.timeout = 120000
+    xhr.timeout = RECOGNIZE_TIMEOUT_MS
+    if (typeof onProgress === 'function' && xhr.upload) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total > 0) {
+          onProgress('upload', Math.min(99, Math.round((e.loaded / e.total) * 100)))
+        }
+      }
+      xhr.upload.onload = () => onProgress('recognize', 100)
+    }
     xhr.onload = () => {
       let data = {}
       try {
@@ -188,9 +200,10 @@ function uploadPhotosH5(photos) {
 
 // #ifndef H5
 // 小程序 uploadFile 一次只能传一个文件：首张走文件上传，其余压缩图以 base64 放在 formData.images 中
-async function uploadPhotosNative(photos) {
+async function uploadPhotosNative(photos, labelIndex, onProgress) {
   const [primary, ...rest] = photos
   const formData = {}
+  if (labelIndex >= 0) formData.label_index = String(labelIndex)
   if (rest.length) {
     const bases = []
     for (const photo of rest) {
@@ -204,13 +217,13 @@ async function uploadPhotosNative(photos) {
     if (bases.length) formData.images = JSON.stringify(bases)
   }
   return new Promise((resolve, reject) => {
-    uni.uploadFile({
+    const task = uni.uploadFile({
       url: getApiBase() + '/recognize',
       filePath: primary.path,
       name: 'images',
       header: { Authorization: `Bearer ${getToken()}` },
       formData,
-      timeout: 120000,
+      timeout: RECOGNIZE_TIMEOUT_MS,
       success: (res) => {
         let data = {}
         try {
@@ -232,6 +245,12 @@ async function uploadPhotosNative(photos) {
       },
       fail: (err) => reject(new Error((err && err.errMsg) || '上传识别失败'))
     })
+    if (task && typeof task.onProgressUpdate === 'function' && typeof onProgress === 'function') {
+      task.onProgressUpdate((res) => {
+        const pct = Math.round(Number(res.progress) || 0)
+        onProgress(pct >= 100 ? 'recognize' : 'upload', Math.min(99, pct))
+      })
+    }
   })
 }
 // #endif

@@ -13,7 +13,7 @@
 
 - 登录、库存看板、商品列表（五分类库存统计与筛选）、商品新增/编辑、商品管理内置拍照入库、快速出库、流水查询。
 - 商品分类：春装 / 夏装 / 秋装 / 冬装 / 快销；商品管理页顶部展示各分类库存与款数，点击可筛选商品列表。
-- 拍照：`uni.chooseImage`，全图与标签图各一张，可重拍；照片在前端压缩（H5 canvas / App 与小程序 `uni.compressImage`，最长边 1280、JPEG 质量约 0.72）后以 multipart 上传到 `/api/recognize`，由服务器调用智谱 GLM-4V 识别，`VISION_MOCK` 已关闭。
+- 拍照：`uni.chooseImage`，全图与标签图各一张，可重拍；照片在前端压缩（H5 canvas / App 与小程序 `uni.compressImage`，全图最长边 960、标签特写 1280，JPEG 质量约 0.68/60）后以 multipart 上传到 `/api/recognize`，由服务器调用智谱 GLM-4V 识别，`VISION_MOCK` 已关闭。
 - 匹配：手动输入条码、款号或商品名；13 位条码走精确查询 `/api/products/barcode/:code`，其他关键词走 `/api/products?keyword=` 模糊搜索。
 - 入库在商品管理页完成（`POST /api/stock/in`）；出库在快速出库页完成（`POST /api/stock/out`）。
 - 微信小程序 / App 额外显示“扫码”按钮（`uni.scanCode`），H5 不显示。
@@ -155,7 +155,17 @@ mobile/
 
 ## 视觉识别（已接入 GLM-4V）
 
-识别流程：拍照 → 前端压缩（最长边 1280px，JPEG）→ `multipart/form-data` 上传到 `POST /api/recognize` → 服务器把图片转成 data URL 调用智谱 BigModel 的 `glm-4.6v-flash`，限流时自动回退到 `glm-4v-flash`。`server/.env` 需配置 `ZHIPU_API_KEY`（GLM-4 为云端 API，无需在服务器本地安装模型）。接口同时兼容 JSON base64 请求。返回结构：
+识别流程：拍照 → 前端按用途压缩（全图最长边 960px、标签 1280px）→ `multipart/form-data` 上传到 `POST /api/recognize`（附带 `label_index` 标明哪张是标签）→ 服务器把图片转成 data URL 调用智谱 BigModel 的 `glm-4.6v-flash`，限流时自动回退到 `glm-4v-flash`。
+
+为降低等待时间，服务端做了这些优化：
+
+- **标签/全图并行识别**：两路同时调用模型，标签上的条码或款号命中库存时立即返回（通常 1 秒内），未命中时合并两路字段；
+- **模型对冲**：主模型失败立即切换，1.5 秒未返回则并行启动备用模型，取最先成功的结果；
+- **缩短超时**：单次模型调用 15 秒超时，避免长时间卡住；
+- **结果缓存**：同一组照片 10 分钟内重复识别直接返回字段（重试、连续点击不再等待）；
+- **上传进度**：前端显示上传百分比，上传完成后提示“正在识别”。
+
+`server/.env` 需配置 `ZHIPU_API_KEY`（GLM-4 为云端 API，无需在服务器本地安装模型），可用 `VISION_TIMEOUT_MS`、`VISION_HEDGE_MS`、`VISION_MAX_TOKENS` 调整超时、并行回退间隔和输出上限。接口同时兼容 JSON base64 请求。返回结构：
 
 ```json
 {
